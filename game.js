@@ -17,7 +17,7 @@ const POWER = 0.18;                        // launch speed per unit of pull
 const STEP = 1000 / 60;
 const GRAV_STEP = 0.001 * STEP * STEP;     // Matter's per-step gravity at gravity.y = 1
 const MAX_SPEED = 26;                      // keeps fast cats from passing through thin blocks
-const GAME_VERSION = 114;                   // bump with each release (matches the sw.js cache name)
+const GAME_VERSION = 115;                   // bump with each release (matches the sw.js cache name)
 const FONT = "Fredoka, 'Trebuchet MS', 'Segoe UI', sans-serif";
 
 const canvas = document.getElementById('game');
@@ -1152,14 +1152,15 @@ function updateLaser() {
   if (state !== 'play') return;
   if (laser) {
     if (--laser.life <= 0 || phase !== 'aim') { laser = null; return; }
-    if (--laser.hop <= 0) { laser.tx = rand(60, 720); laser.ty = Math.random() < 0.7 ? GROUND - 3 : rand(560, 760); laser.hop = 18 + Math.random() * 40; }
+    if (--laser.hop <= 0 && !laser.net) { laser.tx = rand(60, 720); laser.ty = Math.random() < 0.7 ? GROUND - 3 : rand(560, 760); laser.hop = 18 + Math.random() * 40; duelFx('lz', { x: r1(laser.x), y: r1(laser.y), tx: r1(laser.tx), ty: r1(laser.ty), l: laser.life }); }
     laser.x += (laser.tx - laser.x) * 0.22; laser.y += (laser.ty - laser.y) * 0.22;
-  } else if (!laserCaught && phase === 'aim' && current && introTimer === 0 && !dragging && --laserWait <= 0) {
+  } else if (!laserCaught && phase === 'aim' && current && introTimer === 0 && !dragging && (!duel || duel.myShot) && --laserWait <= 0) {
     laser = { x: rand(100, 600), y: GROUND - 3, tx: 0, ty: 0, hop: 0, life: 360 };
     laserWait = 900 + Math.random() * 900;
   }
 }
 function catchLaser() {
+  duelFx('lzc', { x: r1(laser.x), y: r1(laser.y) });
   laserCaught = true;
   eggBonus('Got the red dot!', 500, laser, 'Pounce!');
   [current, ...queue].forEach((type, who) => chatter.push({ type, who, t: 1 + who * 6, life: CHATTER_LIFE, sym: '!' }));
@@ -1179,8 +1180,9 @@ function squeakMouse(m) {
 }
 // tap one of the family cats' portraits on the wall: lots of hearts float out of it
 function tapPortrait(p) {
-  const r = portraitRects().find(q => p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.h);
+  const rs = portraitRects(), r = rs.find(q => p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.h);
   if (!r) return false;
+  duelFx('heart', { i: rs.indexOf(r) });
   const cx = r.x + r.w / 2, cy = r.y + r.h * 0.42;
   for (let i = 0; i < 30; i++) {
     const a = rand(-Math.PI, 0), sp = rand(1.5, 5.5);
@@ -1194,14 +1196,17 @@ function tapPortrait(p) {
 function tapCabinet(p) {
   const x = p.x - cam.x * (1 - MID_P), y = p.y, C = CABINET, B = C.bong;
   if (x < C.x || x > C.x + C.w || y < C.y || y > C.y + C.h) return false;
-  if (!cabinet.open) { cabinet.open = true; sfx.tone('triangle', 190, 120, 0.3, 0.05); sfx.tone('sine', 420, 300, 0.12, 0.03, 0.18); return true; }   // a soft creak
+  if (!cabinet.open) { duelFx('cab', { o: 1 }); cabinetCreak(); return true; }
   if (cabinet.k < 0.9) return true;
   if (x >= B.x && x <= B.x + B.w && y >= B.y) { hitBong(); return true; }
-  if (!stoned) cabinet.open = false;
+  if (!stoned) { duelFx('cab', { o: 0 }); cabinet.open = false; }
   return true;
 }
+function cabinetCreak() { cabinet.open = true; sfx.tone('triangle', 190, 120, 0.3, 0.05); sfx.tone('sine', 420, 300, 0.12, 0.03, 0.18); }   // a soft creak
 function hitBong() {
   if (stoned) return;
+  duelFx('bong');
+  cabinet.open = true;
   stoned = { base: phase === 'flying' ? score : null };   // mid-shot it counts for the shot in the air, else the next one
   if (!sfx.playSample('bong', 1)) for (let i = 0; i < 14; i++) sfx.tone('sine', 140 + Math.random() * 90, 90, 0.09, 0.08, 0.3 + i * 0.09);   // bubbling
   bongShake = 300;   // it rattles for as long as the 5-second hit plays
@@ -1273,6 +1278,9 @@ function dragFlag(p) {
     if (d < bd) { bd = d; best = phi; }
   }
   flag.phi = best;
+  flagCheer(p);
+}
+function flagCheer(p) {
   if (!flag.cheered && flag.phi / UKR.full > 0.8) {
     flag.cheered = true;
     const pos = flagSpot(flag.phi) || p;
@@ -1327,22 +1335,28 @@ function drawSmoke() {
 function eggTap(p) {
   if (bird && !bird.flee) {
     const b = birdPos();
-    if (Math.hypot(p.x - b.x, p.y - b.y) < 60) {
-      bird.flee = 1; chatterAll('?!');
-      [0, 1, 2, 3].forEach(k => sfx.tone('sine', 2400 + k * 160, 3300, 0.05, 0.08, k * 0.07));
-      eggBonus('Ek ek ek ek!', 750, b);
-      return true;
-    }
+    if (Math.hypot(p.x - b.x, p.y - b.y) < 60) { scareBird(); return true; }
   }
   if (isNight() && !moonCat) {
     const m = moonPos();
-    if (inWindow(m.x) && Math.hypot(p.x - m.x, p.y - m.y) < 64) {
-      moonCat = 420; sfx.cat(pick(CAT_SOUNDS.chatter.cleo), 0.5, 0.1);
-      eggBonus('The moon is a cat?!', 1000, m, 'Mew.');
-      return true;
-    }
+    if (inWindow(m.x) && Math.hypot(p.x - m.x, p.y - m.y) < 64) { moonTap(); return true; }
   }
   return false;
+}
+function scareBird() {
+  if (!bird || bird.flee) return;
+  duelFx('bird');
+  const b = birdPos();
+  bird.flee = 1; chatterAll('?!');
+  [0, 1, 2, 3].forEach(k => sfx.tone('sine', 2400 + k * 160, 3300, 0.05, 0.08, k * 0.07));
+  eggBonus('Ek ek ek ek!', 750, b);
+}
+function moonTap() {
+  if (moonCat) return;
+  duelFx('moon');
+  const m = moonPos();
+  moonCat = 420; sfx.cat(pick(CAT_SOUNDS.chatter.cleo), 0.5, 0.1);
+  eggBonus('The moon is a cat?!', 1000, m, 'Mew.');
 }
 const dangleTip = d => { const a = Math.sin(frame * 0.03 + d.x) * 0.16; return { x: d.x + Math.sin(a) * d.len, y: d.top + Math.cos(a) * d.len }; };
 function updateEggs() {
@@ -1679,8 +1693,7 @@ canvas.addEventListener('pointerdown', e => {
     if (duel.myShot && phase === 'aim' && current && Math.hypot(p.x - SLING.x - pull.x, p.y - SLING.y - pull.y) < 110) {
       introTimer = 0; dragging = true; if (upBanner && upBanner.t < 0) upBanner.t = 0; updatePull(p); return;
     }
-    if (duel.myShot && phase === 'flying') { usePower(); return; }
-    introTimer = 0; panning = { sx: e.clientX, cx: cam.x }; return;
+    if (!duel.myShot) { introTimer = 0; panning = { sx: e.clientX, cx: cam.x }; return; }
   }
   if (phase === 'aim' && current && introTimer === 0 && Math.hypot(p.x - SLING.x - pull.x, p.y - SLING.y - pull.y) < 110) {
     dragging = true;
@@ -1695,7 +1708,7 @@ canvas.addEventListener('pointerdown', e => {
   if (tapCabinet(p)) return;
   if (phase !== 'flying') {
     const spots = queueSpots(), i = spots.findIndex(q => Math.hypot(p.x - q.x, p.y - q.y) < q.r + 10);
-    if (i >= 0) { petCat(i, spots[i]); petHold = { who: i, t: 0 }; return; }
+    if (i >= 0) { duelFx('pet', { i }); petCat(i, spots[i]); petHold = { who: i, t: 0 }; return; }
   }
   if (phase === 'flying') { usePower(); return; }
   if (grabMug(e, p)) return;
@@ -1716,6 +1729,7 @@ function flickMug(e) {
   if (Math.abs(dx) < 8) return;
   const m = mugGrab.m; mugGrab = null;
   if (m.game.dead) return;
+  if (duel) { duelFx('mug', { nid: m.nid, d: dx > 0 ? 1 : -1 }); duel.moved = true; }
   Sleeping.set(m, false);
   Body.setVelocity(m, { x: dx > 0 ? 6 : -6, y: -3 });
   Body.setAngularVelocity(m, dx > 0 ? 0.2 : -0.2);
@@ -1730,6 +1744,7 @@ canvas.addEventListener('pointermove', e => {
   else if (panning) { cam.x = clampCamX(panning.cx - (e.clientX - panning.sx) * dpr / worldScale); panIdle = 0; }
 });
 function release() {
+  if (petHold) duelFx('petUp');
   mugGrab = null; petHold = null;
   if (flag.grab) { flag.grab = null; return; }
   if (panning) { panning = null; return; }

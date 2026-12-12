@@ -192,6 +192,8 @@ async function duelEnter(code, seat) {
   watch('aim', duelOnAim);
   watch('live', duelOnLive);
   watch('power', duelOnPower);
+  const fxRef = room.child('fx'), onFx = fxRef.on('child_added', s => { if (duel && duel.room === room) duelOnFx(s.val()); });
+  duel.refs.push([fxRef, 'child_added', onFx]);
   duelUI = { screen: 'room', entry: '', msg: '', shake: 0 };
 }
 function duelLeaveQuiet() {
@@ -261,7 +263,7 @@ const duelShooter = n => { let s = (duel.first + n) % 2; if (!duel.left[s].lengt
 const duelSnapShooter = sn => { let s = ((sn.first || 0) + sn.turn) % 2; if (!sn['l' + s]) s = 1 - s; return s; };
 function duelStartTurn() {
   dragging = false; pull = { x: 0, y: 0 }; flying = []; powerUsed = false; flyTimer = 0; bandSnapped = false; snapStrain = 0;
-  duel.killed = []; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
+  duel.killed = []; duel.moved = false; duel.flagSent = null; duel.flagTo = null; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
   if (duel.over) {
     phase = 'out'; current = null; queue = [];
     state = 'duelover';
@@ -354,9 +356,43 @@ function duelFromSnap() {
 }
 function duelShoot(type, p, snapped) {
   if (!duel || duel.applying) return;
-  duelFromSnap();
-  duel.shotId = Math.random().toString(36).slice(2, 8);
-  duel.room.child('shot').set({ g: duel.game, n: duel.turn, seat: duel.seat, type, px: r1(p.x), py: r1(p.y), sn: snapped ? 1 : 0, id: duel.shotId });
+  const shot = { g: duel.game, n: duel.turn, seat: duel.seat, type, px: r1(p.x), py: r1(p.y), sn: snapped ? 1 : 0 };
+  if (duel.moved) Object.assign(shot, duelWorld()); else duelFromSnap();
+  duel.shotId = shot.id = Math.random().toString(36).slice(2, 8);
+  duel.room.child('shot').set(shot);
+}
+// the fort as it stands on this phone: every body left and the ones that are gone
+function duelWorld() {
+  const present = new Set(bodies().map(b => b.nid));
+  const all = bodies().filter(b => b.nid !== undefined && b.game && !b.isStatic && !b.game.dead && b.nid < DUEL_CAT_NID);
+  return { w: all.map(duelEncode).join(';'), gone: duel.nids.filter(n => !present.has(n)).join() };
+}
+// the toys in the room (cabinet, bong, bird, moon, flag, laser, portraits, petting, the mug): the shooter plays, the other phone copies
+function duelFx(k, d) {
+  if (!duel || !duel.myShot || duel.applying || !duel.room || state !== 'play') return;
+  duel.room.child('fx').push({ g: duel.game, n: duel.turn, seat: duel.seat, k, ...(d || {}) });
+}
+function duelOnFx(f) {
+  if (!f || f.seat === duel.seat || f.g !== duel.game || f.n !== duel.turn || state !== 'play' || duel.myShot) return;
+  duel.applying = true;
+  try {
+    if (f.k === 'pet') { const sp = queueSpots()[f.i]; if (sp) { petCat(f.i, sp); petHold = { who: f.i, t: 0 }; } }
+    else if (f.k === 'petUp') petHold = null;
+    else if (f.k === 'heart') { const r = portraitRects()[f.i]; if (r) tapPortrait({ x: r.x + r.w / 2, y: r.y + r.h / 2 }); }
+    else if (f.k === 'cab') { if (f.o) { if (!cabinet.open) cabinetCreak(); } else if (!stoned) cabinet.open = false; }
+    else if (f.k === 'bong') hitBong();
+    else if (f.k === 'bird') scareBird();
+    else if (f.k === 'moon') moonTap();
+    else if (f.k === 'lz') laser = { x: f.x, y: f.y, tx: f.tx, ty: f.ty, hop: 1e9, life: f.l, net: true };
+    else if (f.k === 'lzc') { if (!laser) laser = { x: f.x, y: f.y }; catchLaser(); }
+    else if (f.k === 'flag') {
+      if (f.p < 0) duel.flagTo = null, flag.grab = null;
+      else { duel.flagTo = f.p; if (!flag.grab) flag.grab = { dx: 0, dy: 0 }; flag.v = 0; }
+    } else if (f.k === 'mug') {
+      const m = duelBody(f.nid);
+      if (m && !m.game.dead) { Sleeping.set(m, false); Body.setVelocity(m, { x: f.d * 6, y: -3 }); Body.setAngularVelocity(m, f.d * 0.2); m.game.swiped = true; }
+    }
+  } finally { duel.applying = false; }
 }
 function duelPower(c) {
   if (!duel || duel.applying) return;
@@ -383,13 +419,13 @@ function duelEndShot() {
     duel.clr = s;
     if (L[other].length > L[s].length) duel.final = true; else duel.over = true;
   } else duel.over = !L[0].length && !L[1].length;
-  const present = new Set(bodies().map(b => b.nid));
-  const all = bodies().filter(b => b.nid !== undefined && b.game && !b.isStatic && !b.game.dead && b.nid < DUEL_CAT_NID);
+  const world = duelWorld();
   const sn = { g: duel.game, level: duel.level, turn: duel.turn, s0: duel.scores[0], s1: duel.scores[1], l0: duel.left[0].join(), l1: duel.left[1].join(),
     rd: duel.round, t0: duel.tot[0], t1: duel.tot[1], fin: duel.final, clr: duel.clr, clr2: duel.clr2,
     first: duel.first, over: duel.over, b: '', b0: (duel.snap && duel.snap.b0) || '', gone0: (duel.snap && duel.snap.gone0) || '', b1: (duel.snap && duel.snap.b1) || '', gone1: (duel.snap && duel.snap.gone1) || '' };
-  sn['b' + s] = all.map(duelEncode).join(';'); sn['gone' + s] = duel.nids.filter(n => !present.has(n)).join();
+  sn['b' + s] = world.w; sn['gone' + s] = world.gone;
   duel.snap = sn;
+  duel.room.child('fx').remove();
   const turn = sn.turn;
   duel.room.child('snap').transaction(cur => cur && cur.g === sn.g && cur.turn >= turn ? undefined : sn, (err, ok, got) => {
     const won = got && got.val();
@@ -413,7 +449,8 @@ function duelOnShot(sh) {
   introTimer = 0; if (upBanner && upBanner.t < 0) upBanner.t = 0;
   duel.applying = true;
   current = sh.type; pull = { x: sh.px, y: sh.py }; bandSnapped = !!sh.sn;
-  duelFromSnap();
+  if (sh.w !== undefined && duel.snap) { const fs = duelSnapShooter(duel.snap); duelApplyBodies({ ...duel.snap, ['b' + fs]: sh.w, ['gone' + fs]: sh.gone || '' }, true); }
+  else duelFromSnap();
   launch();
   duel.applying = false;
 }
@@ -463,6 +500,7 @@ function duelTick() {
     }
   }
   if (state !== 'play' || !engine) return;
+  if (!duel.myShot && duel.flagTo != null && flag.grab) { flag.phi += (duel.flagTo - flag.phi) * 0.3; flagCheer(flagSpot(flag.phi) || { x: 0, y: 0 }); }
   for (const b of bodies()) {
     const e = b.netErr; if (!e) continue;
     Body.translate(b, { x: e.x, y: e.y }); Body.rotate(b, e.a);
@@ -475,6 +513,8 @@ function duelTick() {
       if (k !== duel.aimSent) { duel.aimSent = k; duel.room.child('aim').set({ g: duel.game, n: duel.turn, seat: duel.seat, ...p }); }
     }
     if (phase === 'flying' && frame % DUEL_LIVE_EVERY === 0) duelSendLive();
+    const fp = flag.grab ? r3(flag.phi) : -1;
+    if (fp !== duel.flagSent && (fp < 0 || frame % 4 === 0)) { duel.flagSent = fp; duelFx('flag', { p: fp }); }
   } else if (phase === 'flying' && duel.pendingPower && flyTimer >= duel.pendingPower.f) {
     duelOnPower(duel.pendingPower);
   } else if (phase === 'aim' && current) {

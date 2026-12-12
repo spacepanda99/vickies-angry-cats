@@ -31,6 +31,9 @@
           "power": {
             ".validate": true
           },
+          "fx": {
+            ".validate": true
+          },
           "$other": {
             ".validate": false
           }

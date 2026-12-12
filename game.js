@@ -17,7 +17,7 @@ const POWER = 0.18;                        // launch speed per unit of pull
 const STEP = 1000 / 60;
 const GRAV_STEP = 0.001 * STEP * STEP;     // Matter's per-step gravity at gravity.y = 1
 const MAX_SPEED = 26;                      // keeps fast cats from passing through thin blocks
-const GAME_VERSION = 106;                   // bump with each release (matches the sw.js cache name)
+const GAME_VERSION = 107;                   // bump with each release (matches the sw.js cache name)
 const FONT = "Fredoka, 'Trebuchet MS', 'Segoe UI', sans-serif";
 
 const canvas = document.getElementById('game');
@@ -1747,7 +1747,7 @@ canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (codePad && state === 'levels') { if (/^[0-9]$/.test(e.key)) codeKey(e.key); else if (e.key === 'Backspace') codePad.entry = codePad.entry.slice(0, -1); else if (e.key === 'Escape') codePad = null; return; }
-  if (state === 'duel' && duelUI.screen === 'join') { if (/^[0-9]$/.test(e.key)) duelKey(e.key); else if (e.key === 'Backspace') duelKey('â†'); return; }
+  if (state === 'duel') return;   // the lobby has no keyboard shortcuts (the name box handles its own keys)
   if (duel) return;
   if (e.key === 'r' && (state === 'play' || state === 'won' || state === 'lost')) loadLevel(levelIdx);
   if (e.key === ' ' && state === 'play') usePower();

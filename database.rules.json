@@ -8,14 +8,54 @@
           ".validate": "$code.matches(/^[0-9]{4}$/)",
           ".read": true,
           ".write": true,
-          "meta": { ".validate": "newData.hasChildren(['host'])" },
-          "players": { "$pid": { ".validate": "newData.hasChildren(['seat']) && $pid.length <= 20" } },
-          "snap": { ".validate": "newData.hasChildren(['g', 'turn']) && newData.child('b').val().length < 60000" },
-          "shot": { ".validate": true },
-          "aim": { ".validate": true },
-          "live": { ".validate": true },
-          "power": { ".validate": true },
-          "$other": { ".validate": false }
+          "meta": {
+            ".validate": "newData.hasChildren(['host'])"
+          },
+          "players": {
+            "$pid": {
+              ".validate": "newData.hasChildren(['seat']) && $pid.length <= 20"
+            }
+          },
+          "snap": {
+            ".validate": "newData.hasChildren(['g', 'turn']) && newData.child('b').val().length < 60000"
+          },
+          "shot": {
+            ".validate": true
+          },
+          "aim": {
+            ".validate": true
+          },
+          "live": {
+            ".validate": true
+          },
+          "power": {
+            ".validate": true
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "lobby": {
+        ".read": true,
+        "$pid": {
+          ".write": true,
+          ".validate": "$pid.length <= 20 && newData.hasChildren(['n'])",
+          "n": {
+            ".validate": "newData.isString() && newData.val().length <= 16"
+          },
+          "v": {
+            ".validate": "newData.isNumber()"
+          },
+          "room": {
+            ".validate": "newData.isString() && newData.val().length <= 4"
+          },
+          "call": {
+            ".validate": "newData.hasChildren(['room'])"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     }

@@ -23,7 +23,7 @@ const DUEL_CAT_NID = 100000;        // net ids for cats: DUEL_CAT_NID + turn * 4
 
 // `duel` itself is declared in game.js: set while in the duel lobby or a duel game
 let duelDb = null;
-let duelUI = { screen: 'home', entry: '', msg: '', shake: 0 };   // the lobby screens
+let duelUI = { screen: 'lobby', entry: '', msg: '', shake: 0 };   // the lobby screens
 
 const duelPid = (() => {
   try { let p = sessionStorage.getItem('vacPid'); if (!p) { p = Math.random().toString(36).slice(2, 12); sessionStorage.setItem('vacPid', p); } return p; }
@@ -45,24 +45,111 @@ async function duelConnect() {
 
 // ---- lobby: open, make, join, leave
 
+// "Play a friend": type your name once (kept on the phone), then a lobby lists everyone who's in it. Tapping a
+// name makes a private room behind the scenes, calls that player into it, and the game starts by itself: no codes,
+// no accept/decline boxes. The lobby lives at vac/lobby/<pid> = { n: name, v, room } and vanishes on disconnect.
+let duelPickLevel = 0;               // the level this phone will play when it taps a name
+let duelLobby = null;                // { me, list, refs } while this phone is listed in the lobby
+const duelMyName = () => { try { return localStorage.getItem('vacName') || ''; } catch (e) { return ''; } };
+
 function openDuel() {
   state = 'duel';
-  duelUI = { screen: duel && duel.code ? 'room' : 'home', entry: '', msg: '', shake: 0 };
+  if (duel && duel.code) { duelUI = { screen: 'room', entry: '', msg: '', shake: 0 }; return; }
+  if (!duelMyName()) { duelUI = { screen: 'name', entry: '', msg: '', shake: 0 }; return; }
+  duelGoLobby();
 }
-function duelError(msg) { duelUI = { screen: 'error', entry: '', msg, shake: 0 }; }
+function duelError(msg) { duelUI = { screen: 'lobby', entry: '', msg, shake: 0 }; }
+
+// the name box is a real <input> over the canvas so the phone's own keyboard comes up
+function duelNameBox(show) {
+  let el = document.getElementById('duelNameBox');
+  if (!show) { if (el) { el.blur(); el.remove(); } return; }
+  if (!el) {
+    el = document.createElement('input');
+    el.id = 'duelNameBox'; el.maxLength = 12; el.placeholder = 'Your name'; el.autocomplete = 'off'; el.enterKeyHint = 'go';
+    el.value = duelMyName();
+    Object.assign(el.style, { position: 'fixed', left: '50%', transform: 'translate(-50%,-50%)', width: 'min(70vw,440px)', zIndex: 30,
+      font: `700 26px ${FONT}`, padding: '10px 16px', borderRadius: '16px', border: '4px solid #e8b06a', textAlign: 'center',
+      background: '#fff', color: '#5b3a1e', outline: 'none', boxSizing: 'border-box' });
+    el.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') duelNameDone(); });
+    document.body.appendChild(el);
+    setTimeout(() => el.focus(), 60);
+  }
+  el.style.top = ((H / 2 + 20 + uiOffY) * uiScale / dpr) + 'px';     // sits inside the canvas panel at y = H/2 + 20
+}
+function duelNameDone() {
+  const el = document.getElementById('duelNameBox');
+  const n = (el ? el.value : '').replace(/\s+/g, ' ').trim().slice(0, 12);
+  if (!n) { if (el) el.focus(); return; }
+  try { localStorage.setItem('vacName', n); } catch (e) { /* private mode: keep it for this visit only */ }
+  duelNameBox(false);
+  if (duelLobby) duelLobby.me.child('n').set(n);
+  duelGoLobby();
+}
+
+async function duelGoLobby(msg) {
+  state = 'duel';
+  duelUI = { screen: duelLobby ? 'lobby' : 'loading', entry: '', msg: msg || '', shake: 0 };
+  if (duelLobby) { duelLobby.me.child('room').set(''); return; }
+  try {
+    const db = await duelConnect();
+    const me = db.ref('vac/lobby/' + duelPid), all = db.ref('vac/lobby').limitToLast(40), conn = db.ref('.info/connected');
+    duelLobby = { me, list: [], refs: [] };
+    const onConn = conn.on('value', s => { if (s.val() && duelLobby) { me.onDisconnect().remove(); me.set({ n: duelMyName() || 'Player', v: GAME_VERSION, room: duel && duel.code || '' }); } });
+    const onAll = all.on('value', s => {
+      if (!duelLobby) return;
+      const v = s.val() || {};
+      duelLobby.list = Object.entries(v).filter(([k, p]) => k !== duelPid && p && p.n).map(([k, p]) => ({ pid: k, n: p.n, v: p.v, busy: !!p.room }))
+        .sort((a, b) => a.busy - b.busy || a.n.localeCompare(b.n));
+      const call = v[duelPid] && v[duelPid].call;
+      if (call && call.room) { me.child('call').remove(); if (!duel) duelAnswer(call); }   // already in a game: ignore
+    });
+    duelLobby.refs.push([conn, 'value', onConn], [all, 'value', onAll]);
+    // came back after the page closed mid-game: drop straight back into it
+    const saved = duelSaved();
+    if (saved) {
+      const sn = (await db.ref('vac/rooms/' + saved.code + '/snap').get()).val();
+      if (sn && !sn.over) { await duelJoin(saved.code); return; }
+      duelSave(null);
+    }
+    if (duelUI.screen === 'loading') duelUI.screen = 'lobby';
+  } catch (e) { console.warn(e); duelLobbyOff(); duelUI = { screen: 'lobby', entry: '', msg: 'No connection. Check the internet.', shake: 0 }; }
+}
+function duelLobbyOff() {
+  if (!duelLobby) return;
+  for (const [r, ev, cb] of duelLobby.refs) r.off(ev, cb);
+  try { duelLobby.me.onDisconnect().cancel(); duelLobby.me.remove(); } catch (e) { /* offline */ }
+  duelLobby = null;
+}
+// tap a name: make a room, tell them, and the game starts by itself when they arrive
+async function duelChallenge(p) {
+  if (p.busy || (p.v && p.v !== GAME_VERSION)) return;
+  duelUI.screen = 'loading';
+  const code = await duelMake();
+  if (!code) return;
+  duel.calling = { name: p.n, at: frame };
+  duel.oppName = p.n;
+  duelLobby.me.child('room').set(code);
+  duelConnect().then(db => db.ref('vac/lobby/' + p.pid + '/call').set({ room: code, from: duelMyName() }));
+}
+async function duelAnswer(call) {
+  if (duel) duelLeaveQuiet();
+  await duelJoin(call.room);
+  if (duel) { duel.oppName = call.from || ''; if (duelLobby) duelLobby.me.child('room').set(call.room); }
+}
 
 async function duelMake() {
-  duelUI.screen = 'loading';
   try {
     const db = await duelConnect();
     for (let tries = 0; tries < 8; tries++) {
       const code = String(1000 + Math.floor(Math.random() * 9000));
       const tx = await db.ref('vac/rooms/' + code + '/meta').transaction(cur => cur ? undefined :
-        { host: duelPid, created: firebase.database.ServerValue.TIMESTAMP, level: 0, v: GAME_VERSION });
-      if (tx.committed) { await duelEnter(code, 0); return; }
+        { host: duelPid, created: firebase.database.ServerValue.TIMESTAMP, level: duelPickLevel, v: GAME_VERSION });
+      if (tx.committed) { await duelEnter(code, 0); duel.level = duelPickLevel; return code; }
     }
-    duelError('Could not make a room. Try again?');
-  } catch (e) { console.warn(e); duelError('No connection. Check the internet and try again.'); }
+    duelError('Could not start a game. Try again?');
+  } catch (e) { console.warn(e); duelError('No connection. Check the internet.'); }
+  return null;
 }
 async function duelJoin(code) {
   duelUI.screen = 'loading';
@@ -89,7 +176,7 @@ async function duelEnter(code, seat) {
   duelSave({ code, seat });
   const me = room.child('players/' + duelPid);
   const conn = db.ref('.info/connected');
-  const onConn = conn.on('value', s => { if (s.val() && duel && duel.room === room) { me.onDisconnect().remove(); me.set({ seat, at: firebase.database.ServerValue.TIMESTAMP }); } });
+  const onConn = conn.on('value', s => { if (s.val() && duel && duel.room === room) { me.onDisconnect().remove(); me.set({ seat, n: duelMyName(), at: firebase.database.ServerValue.TIMESTAMP }); } });
   duel.refs.push([conn, 'value', onConn]);
   const watch = (path, fn) => { const r = room.child(path); const cb = r.on('value', s => { if (duel && duel.room === room) fn(s.val()); }); duel.refs.push([r, 'value', cb]); };
   watch('meta', m => { duel.meta = m; if (m && duel.seat === 1) duel.level = m.level || 0; if (!m && state === 'duel') { duelLeaveQuiet(); duelError('The room was closed.'); } });
@@ -109,12 +196,15 @@ function duelLeaveQuiet() {
 }
 function duelLeave() {
   duelLeaveQuiet(); duelSave(null);
-  engine = null; state = 'menu';
+  engine = null; duelGoLobby();
 }
 function duelPlayers(p) {
   duel.players = p;
-  const here = Object.values(p).some(x => x.seat !== duel.seat);
-  if (here && !duel.oppHere && state === 'play') popups.push({ x: cam.x + viewW / 2, y: 300, text: 'Your friend is back!', life: 90, big: true });
+  const opp = Object.values(p).find(x => x.seat !== duel.seat), here = !!opp;
+  if (opp && opp.n) duel.oppName = opp.n;
+  // the one who tapped the name starts the game as soon as the other phone is in the room
+  if (here && duel.calling && !(duel.snap && duel.snap.g)) { duel.calling = null; duelStart(0); }
+  if (here && !duel.oppHere && state === 'play') popups.push({ x: cam.x + viewW / 2, y: 300, text: `${duelOpp()} is back!`, life: 90, big: true });
   if (!here && duel.oppHere && state === 'play') sfx.tone('sine', 500, 300, 0.2, 0.08);
   duel.oppHere = here;
   if (here) duel.oppGone = 0;
@@ -363,7 +453,8 @@ function duelPhase() {
 
 // ---- drawing
 
-const duelName = seat => seat === duel.seat ? 'You' : 'Friend';
+const duelOpp = () => duel && duel.oppName || 'Your friend';
+const duelName = seat => seat === duel.seat ? 'You' : duel.oppName || 'Friend';
 function duelHUD() {
   const shooter = duel.over ? -1 : duelShooter(duel.turn);
   [0, 1].forEach((seat, i) => {
@@ -381,9 +472,9 @@ function duelHUD() {
     iconButton('back', UW - 60, 56, () => { if (confirm('Leave this game?')) duelLeave(); });
   }
   let hint = null;
-  if (state === 'play' && !duel.oppHere) hint = `Your friend dropped out... ${Math.ceil((DUEL_GONE_WAIT - duel.oppGone) / 60)}`;
+  if (state === 'play' && !duel.oppHere) hint = `${duelOpp()} dropped out... ${Math.ceil((DUEL_GONE_WAIT - duel.oppGone) / 60)}`;
   else if (state === 'play' && phase === 'aim' && current && !dragging && introTimer === 0 && !(upBanner && upBanner.t >= 0))
-    hint = duel.myShot ? 'Your shot!' : 'Your friend is aiming...';
+    hint = duel.myShot ? 'Your shot!' : `${duelOpp()} is aiming...`;
   else if (state === 'play' && phase === 'aim' && dragging && current === 'cece') {
     const d = Math.hypot(pull.x, pull.y);
     hint = bandSnapped ? 'Oops! Let go and watch her plop...' : snapStrain > 0 ? "It's creaking! Ease off!" : d > SNAP_PULL * 0.85 ? 'Easy... she\'s really heavy!' : null;
@@ -403,7 +494,7 @@ function drawDuelOver() {
   panel(W / 2, H / 2, 680, 470);
   resultCats(won || tie ? 'happy' : 'sad');
   text(LEVELS[duel.level].name, W / 2, 255, 28, '#8a6a9a', { weight: 500 });
-  text(duel.forfeit ? 'Your friend left. You win!' : tie ? "It's a tie!" : won ? 'You win!' : 'Your friend wins!', W / 2, 310, duel.forfeit ? 44 : 60, won ? '#e8578f' : '#7a5a9a', { stroke: '#fff', strokeW: 6 });
+  text(duel.forfeit ? `${duelOpp()} left. You win!` : tie ? "It's a tie!" : won ? 'You win!' : `${duelOpp()} wins!`, W / 2, 310, duel.forfeit ? 44 : 60, won ? '#e8578f' : '#7a5a9a', { stroke: '#fff', strokeW: 6 });
   [duel.seat, 1 - duel.seat].forEach((seat, i) => {
     text(`${duelName(seat)}: ${duel.scores[seat].toLocaleString()}`, W / 2, 400 + i * 56, 40, DUEL_COLORS[seat], { stroke: '#fff', strokeW: 6 });
   });
@@ -411,72 +502,59 @@ function drawDuelOver() {
   button('Leave', duel.forfeit ? W / 2 : W / 2 - 110, 600, 180, 72, '#8e7cc3', duelLeave);
 }
 
+
 function drawDuelLobby() {
   ctx.fillStyle = 'rgba(30,50,60,0.3)'; ctx.fillRect(-uiShift - 50, -500, UW + 100, H + 1000);
   text('Play a friend', W / 2, 110, 64, '#ffe9a8', { stroke: '#3a2160', strokeW: 12 });
   const sc = duelUI.screen;
   iconButton('back', 80 - uiShift + 20, 80, () => {
-    if (sc === 'join' || sc === 'error') duelUI.screen = 'home';
-    else if (sc === 'room') { duelLeave(); state = 'duel'; duelUI.screen = 'home'; }
-    else state = 'menu';
+    if (sc === 'name') { duelNameBox(false); if (duelMyName() && duelLobby) duelUI.screen = 'lobby'; else { duelLobbyOff(); state = 'menu'; } }
+    else if (sc === 'room') { duelLeaveQuiet(); duelSave(null); duelGoLobby(); }
+    else { duelLobbyOff(); state = 'menu'; }
   });
+  if (sc !== 'name') duelNameBox(false);
   const cx = W / 2, cy = H / 2 + 50;
-  if (sc === 'home') {
-    panel(cx, cy, 720, 480);
-    text('Take turns shooting at the same fort.', cx, cy - 165, 30, '#5b3a1e', { weight: 500 });
-    text('Whoever scores more wins!', cx, cy - 122, 30, '#5b3a1e', { weight: 500 });
-    button('Make a room', cx, cy - 30, 380, 90, '#4caf6a', duelMake);
-    button('Join a room', cx, cy + 85, 380, 90, '#f2994a', () => { duelUI.screen = 'join'; duelUI.entry = ''; });
-    const saved = duelSaved();
-    if (saved) button(`Back to room ${saved.code}`, cx, cy + 185, 380, 70, '#8e7cc3', () => duelJoin(saved.code));
+  if (sc === 'name') {
+    panel(cx, cy, 640, 380);
+    text("What's your name?", cx, cy - 110, 44, '#7a5a9a');
+    duelNameBox(true);                   // the <input> sits at cy - 30
+    button('Go!', cx, cy + 100, 240, 84, '#4caf6a', duelNameDone);
   } else if (sc === 'loading') {
     panel(cx, cy, 560, 240);
     text('Connecting' + '.'.repeat(1 + Math.floor(frame / 20) % 3), cx, cy, 44, '#7a5a9a');
-  } else if (sc === 'error') {
-    panel(cx, cy, 680, 300);
-    text(duelUI.msg, cx, cy - 50, 32, '#7a5a9a');
-    button('OK', cx, cy + 60, 200, 72, '#8e7cc3', () => { duelUI.screen = 'home'; });
-  } else if (sc === 'join') {
-    const sh = duelUI.shake > 0 ? Math.sin(duelUI.shake * 1.5) * duelUI.shake * 0.8 : 0;
-    if (duelUI.shake > 0) duelUI.shake--;
-    panel(cx, cy, 460, 640);
-    text('Enter the room code', cx, cy - 265, 30, '#7a5a9a');
-    for (let k = 0; k < 4; k++) {
-      const bx = cx + sh + (k - 1.5) * 70;
-      ctx.fillStyle = '#ffffff'; rr(bx - 27, cy - 225, 54, 62, 12); ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#e8b06a'; ctx.stroke();
-      if (duelUI.entry[k]) text(duelUI.entry[k], bx, cy - 192, 38, '#5b3a1e');
+  } else if (sc === 'lobby') {
+    panel(cx, cy, 900, 620);
+    text(`You're ${duelMyName() || 'Player'}`, cx - 60, cy - 255, 34, '#5b3a1e');
+    button('Change', cx + 250, cy - 255, 150, 56, '#c9a27a', () => { duelUI.screen = 'name'; });
+    // the level you'll play when you tap someone
+    let lv = duelPickLevel; if (!unlocked(lv)) lv = duelPickLevel = 0;
+    const step = d => () => { let i = duelPickLevel; do { i = (i + d + LEVELS.length) % LEVELS.length; } while (!unlocked(i)); duelPickLevel = i; };
+    text(`Level ${lv + 1}: ${LEVELS[lv].name}`, cx, cy - 170, 30, '#7a5a9a');
+    button('<', cx - 340, cy - 170, 64, 64, '#8e7cc3', step(-1));
+    button('>', cx + 340, cy - 170, 64, 64, '#8e7cc3', step(1));
+    const list = duelLobby ? duelLobby.list : [];
+    if (!list.length) {
+      text('Nobody else is here yet.', cx, cy - 20, 34, '#9a8a7a', { weight: 500 });
+      text('When a friend taps Play a friend, their name shows up here.', cx, cy + 30, 24, '#9a8a7a', { weight: 500 });
+    } else {
+      text('Tap a name to play', cx, cy - 105, 26, '#9a8a7a', { weight: 500 });
+      list.slice(0, 8).forEach((p, i) => {
+        const x = cx + (i % 2 - 0.5) * 400, y = cy - 30 + Math.floor(i / 2) * 92;
+        const old = p.v && p.v !== GAME_VERSION;
+        const label = p.busy ? `${p.n} (playing)` : old ? `${p.n} (update)` : p.n;
+        button(label, x, y, 370, 76, p.busy || old ? '#c8bcae' : DUEL_COLORS[i % 2], () => duelChallenge(p));
+      });
     }
-    ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '←'].forEach((d, k) => {
-      const bx = cx + (k % 3 - 1) * 112, by = cy - 90 + Math.floor(k / 3) * 86;
-      button(d, bx, by, 96, 72, d === 'C' ? '#c98a8a' : d === '←' ? '#8e7cc3' : '#f2994a', () => duelKey(d));
-    });
+    if (duelUI.msg) text(duelUI.msg, cx, cy + 285, 26, '#c0392b', { weight: 500 });
   } else if (sc === 'room' && duel) {
-    panel(cx, cy, 760, 520);
-    text(`Room ${duel.code}`, cx, cy - 195, 64, '#e8578f', { stroke: '#fff', strokeW: 6 });
-    text(duel.seat === 0 ? 'Tell your friend this code' : 'You\'re in!', cx, cy - 140, 26, '#9a8a7a', { weight: 500 });
-    [0, 1].forEach(seat => {
-      const here = seat === duel.seat || duel.oppHere, x = cx + (seat - 0.5) * 300, y = cy - 55;
-      ctx.fillStyle = here ? DUEL_COLORS[seat] : '#e4dccd'; rr(x - 130, y - 36, 260, 72, 36); ctx.fill();
-      text(seat === duel.seat ? 'You' : here ? 'Friend' : 'Waiting...', x, y + 2, 34, here ? '#fff' : '#9a8a7a');
-    });
-    const lv = duel.level;
-    text(`Level ${lv + 1}: ${LEVELS[lv].name}`, cx, cy + 50, 34, '#5b3a1e');
-    if (duel.seat === 0) {
-      const step = d => () => { let i = duel.level; do { i = (i + d + LEVELS.length) % LEVELS.length; } while (!unlocked(i)); duel.level = i; duel.room.child('meta/level').set(i); };
-      button('<', cx - 300, cy + 50, 72, 72, '#8e7cc3', step(-1));
-      button('>', cx + 300, cy + 50, 72, 72, '#8e7cc3', step(1));
+    panel(cx, cy, 680, 320);
+    const who = duel.oppName || 'your friend';
+    if (duel.calling && frame - duel.calling.at > 60 * 15 && !duel.oppHere) {   // they never came: back to the list, no box
+      const n = duel.calling.name; duelLeaveQuiet(); duelSave(null); duelGoLobby(`${n} didn't answer. Try again?`); return;
     }
-    // either player can start (whoever presses shoots first), so the friend never waits on the host
-    if (duel.oppHere) button('Start!', cx, cy + 165, 300, 90, '#4caf6a', () => duelStart(duel.seat));
-    else text('Waiting for your friend to join...', cx, cy + 165, 30, '#9a8a7a', { weight: 500 });
-    if (duel.meta && duel.meta.v && duel.meta.v !== GAME_VERSION) text('Your friend has a different version: both reload the game', cx, cy + 225, 22, '#c0392b');
+    text((duel.calling ? `Calling ${who}` : `Joining ${who}`) + '.'.repeat(1 + Math.floor(frame / 20) % 3), cx, cy - 40, 44, '#7a5a9a');
+    text(`Level ${duel.level + 1}: ${LEVELS[duel.level].name}`, cx, cy + 30, 28, '#9a8a7a', { weight: 500 });
+    if (duel.oppHere && !duel.calling) button('Start!', cx, cy + 105, 260, 80, '#4caf6a', () => duelStart(duel.seat));   // fallback if the auto start is lost
+    if (duel.meta && duel.meta.v && duel.meta.v !== GAME_VERSION) text('Different versions: both reload the game', cx, cy + 175, 22, '#c0392b');
   }
-}
-function duelKey(d) {
-  if (d === 'C') { duelUI.entry = ''; return; }
-  if (d === '←') { duelUI.entry = duelUI.entry.slice(0, -1); return; }
-  if (duelUI.entry.length >= 4) return;
-  duelUI.entry += d; sfx.tone('triangle', 900, 900, 0.05, 0.08);
-  if (duelUI.entry.length === 4) duelJoin(duelUI.entry);
 }

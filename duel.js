@@ -223,14 +223,14 @@ function duelStart(first) {
   if (!duel) return;
   const g = (duel.snap && duel.snap.g || 0) + 1, lv = duel.level;
   duel.room.child('meta/level').set(lv);
-  duel.room.child('snap').set({ g, level: lv, rd: 1, t0: 0, t1: 0, turn: 0, s0: 0, s1: 0, l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: first || 0, over: false, b0: '', gone0: '', b1: '', gone1: '' });
+  duel.room.child('snap').set({ g, level: lv, rd: 1, t0: 0, t1: 0, turn: 0, s0: 0, s1: 0, l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: first || 0, over: false, b: '', b0: '', gone0: '', b1: '', gone1: '' });
 }
 // each level is one round; the next round is the next level, totals carry over and the other player starts
 function duelNextRound() {
   const sn = duel && duel.snap; if (!sn || !sn.over) return;
   const lv = (sn.level + 1) % LEVELS.length, g = sn.g + 1;
   const next = { g, level: lv, rd: (sn.rd || 1) + 1, t0: (sn.t0 || 0) + (sn.s0 || 0), t1: (sn.t1 || 0) + (sn.s1 || 0), turn: 0, s0: 0, s1: 0,
-    l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: 1 - (sn.first || 0), over: false, b0: '', gone0: '', b1: '', gone1: '' };
+    l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: 1 - (sn.first || 0), over: false, b: '', b0: '', gone0: '', b1: '', gone1: '' };
   duel.room.child('meta/level').set(lv);
   duel.room.child('snap').transaction(cur => cur && cur.g >= g ? undefined : next, null, false);   // both tapping Next is fine
 }
@@ -387,7 +387,7 @@ function duelEndShot() {
   const all = bodies().filter(b => b.nid !== undefined && b.game && !b.isStatic && !b.game.dead && b.nid < DUEL_CAT_NID);
   const sn = { g: duel.game, level: duel.level, turn: duel.turn, s0: duel.scores[0], s1: duel.scores[1], l0: duel.left[0].join(), l1: duel.left[1].join(),
     rd: duel.round, t0: duel.tot[0], t1: duel.tot[1], fin: duel.final, clr: duel.clr, clr2: duel.clr2,
-    first: duel.first, over: duel.over, b0: (duel.snap && duel.snap.b0) || '', gone0: (duel.snap && duel.snap.gone0) || '', b1: (duel.snap && duel.snap.b1) || '', gone1: (duel.snap && duel.snap.gone1) || '' };
+    first: duel.first, over: duel.over, b: '', b0: (duel.snap && duel.snap.b0) || '', gone0: (duel.snap && duel.snap.gone0) || '', b1: (duel.snap && duel.snap.b1) || '', gone1: (duel.snap && duel.snap.gone1) || '' };
   sn['b' + s] = all.map(duelEncode).join(';'); sn['gone' + s] = duel.nids.filter(n => !present.has(n)).join();
   duel.snap = sn;
   const turn = sn.turn;

@@ -34,6 +34,9 @@
           "fx": {
             ".validate": true
           },
+          "emo": {
+            ".validate": true
+          },
           "$other": {
             ".validate": false
           }

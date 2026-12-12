@@ -223,14 +223,14 @@ function duelStart(first) {
   if (!duel) return;
   const g = (duel.snap && duel.snap.g || 0) + 1, lv = duel.level;
   duel.room.child('meta/level').set(lv);
-  duel.room.child('snap').set({ g, level: lv, rd: 1, t0: 0, t1: 0, turn: 0, s0: 0, s1: 0, l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: first || 0, over: false, b: '', gone: '' });
+  duel.room.child('snap').set({ g, level: lv, rd: 1, t0: 0, t1: 0, turn: 0, s0: 0, s1: 0, l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: first || 0, over: false, b0: '', gone0: '', b1: '', gone1: '' });
 }
 // each level is one round; the next round is the next level, totals carry over and the other player starts
 function duelNextRound() {
   const sn = duel && duel.snap; if (!sn || !sn.over) return;
   const lv = (sn.level + 1) % LEVELS.length, g = sn.g + 1;
   const next = { g, level: lv, rd: (sn.rd || 1) + 1, t0: (sn.t0 || 0) + (sn.s0 || 0), t1: (sn.t1 || 0) + (sn.s1 || 0), turn: 0, s0: 0, s1: 0,
-    l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: 1 - (sn.first || 0), over: false, b: '', gone: '' };
+    l0: duelCatsOf(lv).join(), l1: duelCatsOf(lv).join(), first: 1 - (sn.first || 0), over: false, b0: '', gone0: '', b1: '', gone1: '' };
   duel.room.child('meta/level').set(lv);
   duel.room.child('snap').transaction(cur => cur && cur.g >= g ? undefined : next, null, false);   // both tapping Next is fine
 }
@@ -258,6 +258,7 @@ const duelDecode = s => s ? s.split(';').map(r => r.split(',').map(Number)) : []
 // ---- turns
 
 const duelShooter = n => { let s = (duel.first + n) % 2; if (!duel.left[s].length) s = 1 - s; return s; };
+const duelSnapShooter = sn => { let s = ((sn.first || 0) + sn.turn) % 2; if (!sn['l' + s]) s = 1 - s; return s; };
 function duelStartTurn() {
   dragging = false; pull = { x: 0, y: 0 }; flying = []; powerUsed = false; flyTimer = 0; bandSnapped = false; snapStrain = 0;
   duel.killed = []; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
@@ -284,7 +285,8 @@ function duelReadSnap(sn) {
 }
 // put every body where the snapshot says; anything not in it is gone
 function duelApplyBodies(sn, quiet) {
-  const gone = new Set(sn.gone ? sn.gone.split(',').map(Number) : []);
+  const fs = duelSnapShooter(sn), sb = sn['b' + fs] || '', sg = sn['gone' + fs] || '';
+  const gone = new Set(sg ? sg.split(',').map(Number) : []);
   for (const b of bodies()) {
     if (b.nid === undefined || !b.game) continue;
     if (b.nid >= DUEL_CAT_NID) { Composite.remove(engine.world, b); continue; }   // cats from the last shot
@@ -292,7 +294,7 @@ function duelApplyBodies(sn, quiet) {
     if (quiet) { b.game.dead = true; Composite.remove(engine.world, b); if (b.game.rope) Composite.remove(engine.world, b.game.rope); }
     else { duel.applying = true; kill(b); duel.applying = false; }
   }
-  for (const [nid, x, y, a, vx, vy, av, hp, f] of duelDecode(sn.b)) {
+  for (const [nid, x, y, a, vx, vy, av, hp, f] of duelDecode(sb)) {
     const b = duelBody(nid); if (!b || b.game.dead) continue;
     Sleeping.set(b, false);
     duelGlide(b, x, y, a, quiet);
@@ -316,21 +318,23 @@ function duelOnSnap(sn) {
   duel.snap = sn;
   const inGame = state === 'play' || state === 'duelover';
   if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn) return;          // our own write coming back
-  if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn + 1 && !duel.myShot && sn.fresh) {
-    duelRestore(sn); duelRebuilt(); return;
-  }
   if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn + 1 && !duel.myShot) {
     // the other phone's shot is over: snap to its result and pass the turn
     for (const c of flying) if (c.position.y < H + 200 && !c.game.boxed) poof(c.position, 6, c.game.r / 26);
+    const was = duelShooter(duel.turn), wasFinal = duel.final;
     duelReadSnap(sn);
-    duelApplyBodies(sn, false);
+    if (duelSnapShooter(sn) !== was && !sn.over) { duelRestore(sn); duelSwapped(wasFinal); return; }   // the other player's own fort
+    duelApplyBodies({ ...sn, turn: duel.turn - 1 }, false);
     duelStartTurn();
     return;
   }
   duelRestore(sn);
 }
-function duelRebuilt() {
-  popups.push({ x: cam.x + viewW / 2, y: 260, text: duel.myShot ? 'Cleared! One shot to match it' : `Cleared! ${duelOpp()} gets one shot`, life: 130, big: true });
+// the turn moved to the other player's fort: say whose it is (and, after a clear, that it's one shot to match)
+function duelSwapped(wasFinal) {
+  const text = duel.final && !wasFinal ? (duel.myShot ? 'Cleared! One shot to match it' : `Cleared! ${duelOpp()} gets one shot`)
+    : duel.myShot ? 'Your fort' : `${duelOpp()}'s fort`;
+  popups.push({ x: cam.x + viewW / 2, y: 260, text, life: 110, big: true });
 }
 // build the level from scratch and lay the snapshot over it (new game, rejoin, or anything out of step)
 function duelRestore(sn) {
@@ -346,7 +350,7 @@ function duelRestore(sn) {
 // both phones start every shot from exactly the same numbers: the last turn's saved result
 function duelFromSnap() {
   const sn = duel.snap;
-  if (sn && sn.g === duel.game && sn.turn === duel.turn && sn.b) duelApplyBodies(sn, true);
+  if (sn && sn.g === duel.game && sn.turn === duel.turn) duelApplyBodies(sn, true);
 }
 function duelShoot(type, p, snapped) {
   if (!duel || duel.applying) return;
@@ -370,20 +374,21 @@ function duelEndShot() {
   duel.scores[s] += score;
   duel.left[s] = queue.slice();
   duel.turn++;
-  // a round lasts until both players are out of cats, or the fort is cleared. Whoever clears it first,
-  // if the other player has had fewer shots, the other gets one shot at a fresh fort to match it; then the round ends
+  // each player shoots at their own copy of the fort. A round lasts until both are out of cats, or a fort is cleared:
+  // whoever clears theirs first, if the other player has had fewer shots, the other gets one shot at their own fort to match it
   const L = duel.left, other = 1 - s, wiped = coonsAlive() === 0;
-  let cleared = false;
+  const wasFinal = duel.final;
   if (duel.final) { duel.over = true; duel.clr2 = wiped; }
   else if (wiped) {
     duel.clr = s;
-    if (L[other].length > L[s].length) { duel.final = true; cleared = true; } else duel.over = true;
+    if (L[other].length > L[s].length) duel.final = true; else duel.over = true;
   } else duel.over = !L[0].length && !L[1].length;
   const present = new Set(bodies().map(b => b.nid));
   const all = bodies().filter(b => b.nid !== undefined && b.game && !b.isStatic && !b.game.dead && b.nid < DUEL_CAT_NID);
   const sn = { g: duel.game, level: duel.level, turn: duel.turn, s0: duel.scores[0], s1: duel.scores[1], l0: duel.left[0].join(), l1: duel.left[1].join(),
     rd: duel.round, t0: duel.tot[0], t1: duel.tot[1], fin: duel.final, clr: duel.clr, clr2: duel.clr2,
-    first: duel.first, over: duel.over, b: cleared ? '' : all.map(duelEncode).join(';'), gone: cleared ? '' : duel.nids.filter(n => !present.has(n)).join(), fresh: cleared };
+    first: duel.first, over: duel.over, b0: (duel.snap && duel.snap.b0) || '', gone0: (duel.snap && duel.snap.gone0) || '', b1: (duel.snap && duel.snap.b1) || '', gone1: (duel.snap && duel.snap.gone1) || '' };
+  sn['b' + s] = all.map(duelEncode).join(';'); sn['gone' + s] = duel.nids.filter(n => !present.has(n)).join();
   duel.snap = sn;
   const turn = sn.turn;
   duel.room.child('snap').transaction(cur => cur && cur.g === sn.g && cur.turn >= turn ? undefined : sn, (err, ok, got) => {
@@ -391,10 +396,10 @@ function duelEndShot() {
     // the other phone wrote this turn's result first: take theirs so both agree
     if (!err && !ok && won && won.g === duel.game && won.turn === turn && duel.turn === turn) {
       duel.snap = won; duelReadSnap(won);
-      if (won.fresh) duelRestore(won); else duelApplyBodies(won, false);
+      duelRestore(won);
     }
   }, false);
-  if (cleared) { duelRestore(sn); duelRebuilt(); } else duelStartTurn();
+  if (!sn.over && duelSnapShooter(sn) !== s) { duelRestore(sn); duelSwapped(wasFinal); } else duelStartTurn();
 }
 
 // ---- the watcher's side
@@ -556,7 +561,7 @@ function drawDuelOver() {
   let l1 = 'Nobody cleared the fort.', l2 = '';
   if (duel.clr >= 0) {
     const k = LEVELS[duel.level].cats.length - duel.left[duel.clr].length;
-    l1 = `${who(duel.clr)} cleared the fort in ${k} shot${k === 1 ? '' : 's'}!`;
+    l1 = `${who(duel.clr)} cleared their fort in ${k} shot${k === 1 ? '' : 's'}!`;
     if (duel.final) l2 = duel.clr2 ? `${who(1 - duel.clr)} matched it with one shot!` : `${who(1 - duel.clr)} had one shot to match it, and missed.`;
   }
   text(l1, W / 2, 345, 28, '#5b3a1e', { weight: 500 });

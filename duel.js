@@ -248,7 +248,7 @@ const duelDecode = s => s ? s.split(';').map(r => r.split(',').map(Number)) : []
 const duelShooter = n => { let s = (duel.first + n) % 2; if (!duel.left[s].length) s = 1 - s; return s; };
 function duelStartTurn() {
   dragging = false; pull = { x: 0, y: 0 }; flying = []; powerUsed = false; flyTimer = 0; bandSnapped = false; snapStrain = 0;
-  duel.killed = []; duel.settleWait = 0; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
+  duel.killed = []; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
   if (duel.over) {
     phase = 'out'; current = null; queue = [];
     state = 'duelover';
@@ -281,14 +281,20 @@ function duelApplyBodies(sn, quiet) {
   for (const [nid, x, y, a, vx, vy, av, hp, f] of duelDecode(sn.b)) {
     const b = duelBody(nid); if (!b || b.game.dead) continue;
     Sleeping.set(b, false);
-    Body.setPosition(b, { x, y }); Body.setAngle(b, a);
+    duelGlide(b, x, y, a, quiet);
     Body.setVelocity(b, { x: vx, y: vy }); Body.setAngularVelocity(b, av);
-    b.netErr = null;
     if (hp >= 0) b.game.hp = hp;
     if (f & 1) b.game.on = true;
     if (f & 2) b.game.blind = true;
   }
   flying = [];
+}
+// move a body to where the other phone has it: small differences slide over a few frames instead of jumping
+function duelGlide(b, x, y, a, jump) {
+  const ex = x - b.position.x, ey = y - b.position.y;
+  let ea = a - b.angle; ea = Math.atan2(Math.sin(ea), Math.cos(ea));
+  if (jump || Math.hypot(ex, ey) > 160) { Body.setPosition(b, { x, y }); Body.setAngle(b, a); b.netErr = null; }
+  else if (Math.hypot(ex, ey) > 1 || Math.abs(ea) > 0.02) b.netErr = { x: ex / 12, y: ey / 12, a: ea / 12, n: 12 };
 }
 function duelOnSnap(sn) {
   if (!sn) return;
@@ -323,8 +329,14 @@ function duelRestore(sn) {
 
 // ---- the shooter's side
 
+// both phones start every shot from exactly the same numbers: the last turn's saved result
+function duelFromSnap() {
+  const sn = duel.snap;
+  if (sn && sn.g === duel.game && sn.turn === duel.turn && sn.b) duelApplyBodies(sn, true);
+}
 function duelShoot(type, p, snapped) {
   if (!duel || duel.applying) return;
+  duelFromSnap();
   duel.shotId = Math.random().toString(36).slice(2, 8);
   duel.room.child('shot').set({ g: duel.game, n: duel.turn, seat: duel.seat, type, px: r1(p.x), py: r1(p.y), sn: snapped ? 1 : 0, id: duel.shotId });
 }
@@ -338,7 +350,7 @@ function duelSendLive() {
   duel.room.child('live').set({ g: duel.game, n: duel.turn, seat: duel.seat, f: flyTimer, sc: score, k: duel.killed.join(), b: moving.map(duelEncode).join(';') });
 }
 function duelEndShot() {
-  const s = duel.seat;
+  const s = duelShooter(duel.turn);
   for (const c of flying) { if (c.position.y < H + 200 && !c.game.boxed) poof(c.position, 6, c.game.r / 26); Composite.remove(engine.world, c); }
   flying = [];
   duel.scores[s] += score;
@@ -353,7 +365,15 @@ function duelEndShot() {
   const sn = { g: duel.game, level: duel.level, turn: duel.turn, s0: duel.scores[0], s1: duel.scores[1], l0: duel.left[0].join(), l1: duel.left[1].join(),
     first: duel.first, over: duel.over, b: cleared ? '' : all.map(duelEncode).join(';'), gone: cleared ? '' : duel.nids.filter(n => !present.has(n)).join(), fresh: cleared };
   duel.snap = sn;
-  duel.room.child('snap').set(sn);
+  const turn = sn.turn;
+  duel.room.child('snap').transaction(cur => cur && cur.g === sn.g && cur.turn >= turn ? undefined : sn, (err, ok, got) => {
+    const won = got && got.val();
+    // the other phone wrote this turn's result first: take theirs so both agree
+    if (!err && !ok && won && won.g === duel.game && won.turn === turn && duel.turn === turn) {
+      duel.snap = won; duelReadSnap(won);
+      if (won.fresh) duelRestore(won); else duelApplyBodies(won, false);
+    }
+  }, false);
   if (cleared) { duelRestore(sn); duelRebuilt(); } else duelStartTurn();
 }
 
@@ -368,6 +388,7 @@ function duelOnShot(sh) {
   introTimer = 0; if (upBanner && upBanner.t < 0) upBanner.t = 0;
   duel.applying = true;
   current = sh.type; pull = { x: sh.px, y: sh.py }; bandSnapped = !!sh.sn;
+  duelFromSnap();
   launch();
   duel.applying = false;
 }
@@ -377,6 +398,8 @@ function duelOnAim(a) {
 }
 function duelOnPower(p) {
   if (!p || p.seat === duel.seat || p.g !== duel.game || p.n !== duel.turn || phase !== 'flying' || powerUsed || !flying[0]) return;
+  if (flyTimer < p.f) { duel.pendingPower = p; return; }   // arrived early: use it on the frame it was tapped
+  duel.pendingPower = null;
   const c = flying[0];
   Body.setPosition(c, { x: p.x, y: p.y }); Body.setVelocity(c, { x: p.vx, y: p.vy });
   duel.applying = true; usePower(); duel.applying = false;
@@ -390,16 +413,16 @@ function duelOnLive(l) {
     if (b && b.game && !b.game.dead) { duel.applying = true; kill(b); duel.applying = false; }
   }
   // blend toward the shooter's positions; they're a little old, so wind them back to this phone's moment
-  const dt = Math.max(-30, Math.min(30, flyTimer - l.f));
+  // both phones run the same shot from the same numbers, so these only nudge away small drift;
+  // an old update (a slow or sleeping phone) would drag things backwards, so it's skipped
+  const dt = flyTimer - l.f;
+  if (dt > 15 || dt < -15) return;
   for (const [nid, x, y, a, vx, vy, av] of duelDecode(l.b)) {
     const b = duelBody(nid); if (!b || b.game.dead) continue;
-    const tx = x + vx * dt, ty = y + vy * dt, ex = tx - b.position.x, ey = ty - b.position.y;
-    let ea = a + av * dt - b.angle; ea = Math.atan2(Math.sin(ea), Math.cos(ea));
+    const tx = x + vx * dt, ty = y + vy * dt;
+    if (Math.hypot(tx - b.position.x, ty - b.position.y) < 4) continue;
     Sleeping.set(b, false);
-    if (Math.hypot(ex, ey) > 160) { Body.setPosition(b, { x: tx, y: ty }); Body.setAngle(b, a + av * dt); b.netErr = null; }
-    else b.netErr = { x: ex / 6, y: ey / 6, a: ea / 6, n: 6 };
-    Body.setVelocity(b, { x: (b.velocity.x + vx) / 2, y: (b.velocity.y + vy) / 2 });
-    Body.setAngularVelocity(b, (b.angularVelocity + av) / 2);
+    duelGlide(b, tx, ty, a + av * dt, false);
   }
 }
 
@@ -427,6 +450,8 @@ function duelTick() {
       if (k !== duel.aimSent) { duel.aimSent = k; duel.room.child('aim').set({ g: duel.game, n: duel.turn, seat: duel.seat, ...p }); }
     }
     if (phase === 'flying' && frame % DUEL_LIVE_EVERY === 0) duelSendLive();
+  } else if (phase === 'flying' && duel.pendingPower && flyTimer >= duel.pendingPower.f) {
+    duelOnPower(duel.pendingPower);
   } else if (phase === 'aim' && current) {
     // show the friend's pull on the slingshot as they drag
     const t = duel.aimAt || { x: 0, y: 0 };
@@ -447,7 +472,8 @@ function duelPhase() {
     if (g.rest > 50 || flyTimer > 60 * 10) g.done = true; else allDone = false;
   }
   if (allDone && hasFridge() && !shotRevealed) { shotRevealed = true; startReveal(10); return; }
-  if (!allDone || reveal || !duel.myShot) return;
+  if (!allDone || reveal) return;
+  if (!duel.myShot && ++duel.settleWait < 240) return;   // the shooter's phone normally reports; after 4 quiet seconds this one does
   // the cats are done: give the fort a moment to stop falling, then hand over
   const moving = bodies().some(b => b.game && !b.isStatic && !b.isSleeping && !b.game.dead && (b.game.kind === 'block' || b.game.kind === 'coon') &&
     b.game.mat !== 'robovac' && b.game.mat !== 'basket' && b.speed > 0.8);

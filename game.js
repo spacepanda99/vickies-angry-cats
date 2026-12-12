@@ -17,7 +17,7 @@ const POWER = 0.18;                        // launch speed per unit of pull
 const STEP = 1000 / 60;
 const GRAV_STEP = 0.001 * STEP * STEP;     // Matter's per-step gravity at gravity.y = 1
 const MAX_SPEED = 26;                      // keeps fast cats from passing through thin blocks
-const GAME_VERSION = 109;                   // bump with each release (matches the sw.js cache name)
+const GAME_VERSION = 110;                   // bump with each release (matches the sw.js cache name)
 const FONT = "Fredoka, 'Trebuchet MS', 'Segoe UI', sans-serif";
 
 const canvas = document.getElementById('game');
@@ -848,7 +848,6 @@ function hurt(t, o, rel) {
 }
 function kill(b) {
   if (b.game.dead) return;
-  if (duel && state === 'play' && !duel.myShot && !duel.applying) return;   // in a duel, the shooter's phone decides what breaks
   b.game.dead = true; toRemove.push(b);
   if (duel) duelKilled(b);
 }
@@ -3948,6 +3947,12 @@ function loop(now) {
   render();
   placeFsButton();
   requestAnimationFrame(loop);
+// a hidden tab gets no animation frames: in a duel keep the physics running on a timer so a shot still finishes
+setInterval(() => {
+  if (!document.hidden || !duel || state !== 'play') return;
+  const now = performance.now(); acc += Math.min(2000, now - last); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+}, 200);
 }
 requestAnimationFrame(loop);
 

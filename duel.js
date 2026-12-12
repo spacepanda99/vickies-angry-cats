@@ -108,8 +108,11 @@ async function duelGoLobby(msg) {
     // came back after the page closed mid-game: drop straight back into it
     const saved = duelSaved();
     if (saved) {
-      const sn = (await db.ref('vac/rooms/' + saved.code + '/snap').get()).val();
-      if (sn && !sn.over) { await duelJoin(saved.code); return; }
+      // only if the other player is still in that game: an abandoned room used to drop you into a dead game
+      const room = db.ref('vac/rooms/' + saved.code);
+      const [sn, pl] = (await Promise.all([room.child('snap').get(), room.child('players').get()])).map(x => x.val());
+      const otherHere = pl && Object.entries(pl).some(([k, p]) => k !== duelPid && p.seat !== saved.seat);
+      if (sn && !sn.over && otherHere) { await duelJoin(saved.code); return; }
       duelSave(null);
     }
     if (duelUI.screen === 'loading') duelUI.screen = 'lobby';

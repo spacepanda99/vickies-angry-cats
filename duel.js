@@ -263,7 +263,7 @@ const duelShooter = n => { let s = (duel.first + n) % 2; if (!duel.left[s].lengt
 const duelSnapShooter = sn => { let s = ((sn.first || 0) + sn.turn) % 2; if (!sn['l' + s]) s = 1 - s; return s; };
 function duelStartTurn() {
   dragging = false; pull = { x: 0, y: 0 }; flying = []; powerUsed = false; flyTimer = 0; bandSnapped = false; snapStrain = 0;
-  duel.killed = []; duel.moved = false; duel.flagSent = null; duel.flagTo = null; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
+  duel.killed = []; duel.moved = false; duel.flagSent = -1; duel.flagTo = null; duel.settleWait = 0; duel.pendingPower = null; duel.aimAt = null; duel.liveSc = 0; duel.shotId = null; score = 0;
   if (duel.over) {
     phase = 'out'; current = null; queue = [];
     state = 'duelover';

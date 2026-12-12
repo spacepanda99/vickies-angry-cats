@@ -95,10 +95,13 @@ async function duelGoLobby(msg) {
     const db = await duelConnect();
     const me = db.ref('vac/lobby/' + duelPid), all = db.ref('vac/lobby').limitToLast(40), conn = db.ref('.info/connected');
     duelLobby = { me, list: [], refs: [] };
-    const onConn = conn.on('value', s => { if (s.val() && duelLobby) { me.onDisconnect().remove(); me.set({ n: duelMyName() || 'Player', v: GAME_VERSION, room: duel && duel.code || '' }); } });
+    const here = () => { me.onDisconnect().remove(); me.set({ n: duelMyName() || 'Player', v: GAME_VERSION, room: duel && duel.code || '' }); };
+    const onConn = conn.on('value', s => { if (!duelLobby) return; duelLobby.online = !!s.val(); if (duelLobby.online) here(); });
     const onAll = all.on('value', s => {
       if (!duelLobby) return;
       const v = s.val() || {};
+      // our own spot vanished (a reload's old connection closing can remove it late): put it back
+      if (duelLobby.online && !v[duelPid]) here();
       duelLobby.list = Object.entries(v).filter(([k, p]) => k !== duelPid && p && p.n).map(([k, p]) => ({ pid: k, n: p.n, v: p.v, busy: !!p.room }))
         .sort((a, b) => a.busy - b.busy || a.n.localeCompare(b.n));
       const call = v[duelPid] && v[duelPid].call;

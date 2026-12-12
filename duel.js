@@ -192,7 +192,7 @@ async function duelEnter(code, seat) {
   watch('aim', duelOnAim);
   watch('live', duelOnLive);
   watch('power', duelOnPower);
-  duelEmoUI.seen = [null, null]; duelFloods = [];
+  duelEmoUI.seen = null; duelFloods = [];
   watch('emo', duelOnEmo);
   const fxRef = room.child('fx'), onFx = fxRef.on('child_added', s => { if (duel && duel.room === room) duelOnFx(s.val()); });
   duel.refs.push([fxRef, 'child_added', onFx]);
@@ -593,7 +593,7 @@ function duelHUD() {
 const DUEL_EMO = ['😍', '😂', '😱', '🔥', '👏', '😾', '💩', '❤️', '🧡', '💛', '💚', '💙', '💜', '🤍'];
 const DUEL_EMO_HEART = i => i === 0 || i >= 7;
 const duelEmoImgs = {};
-let duelFloods = [], duelEmoUI = { open: false, idle: 0, c: 0, seen: [null, null], last: 0 };
+let duelFloods = [], duelEmoUI = { open: false, idle: 0, c: 0, seen: null, last: 0 };
 // each emoji drawn once into a little canvas, so a screen full of them stays cheap
 function duelEmoImg(e) {
   if (!duelEmoImgs[e]) {
@@ -636,10 +636,11 @@ function duelSendEmo(i) {
   if (duel && duel.room) duel.room.child('emo/' + duel.seat).set({ i, c: u.c, g: duel.game || 0 });
 }
 function duelOnEmo(all) {
-  if (!all || !duel) return;
-  const seat = 1 - duel.seat, e = all[seat], u = duelEmoUI;
+  if (!duel) return;
+  const seat = 1 - duel.seat, u = duelEmoUI, e = all && all[seat];
+  if (!u.seen) { u.seen = [0, 0]; u.seen[seat] = e ? e.c : 0; return; }   // the first answer is what was there before we joined, which isn't news
   if (!e) return;
-  if (u.seen[seat] === null || e.c < u.seen[seat]) { u.seen[seat] = e.c; return; }   // what was there before we joined isn't news
+  if (e.c < u.seen[seat]) { u.seen[seat] = e.c; return; }
   const n = Math.min(3, e.c - u.seen[seat]);
   u.seen[seat] = e.c;
   for (let k = 0; k < n; k++) duelFlood(e.i, false);

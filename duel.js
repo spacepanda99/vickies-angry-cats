@@ -203,6 +203,9 @@ function duelOnSnap(sn) {
   duel.snap = sn;
   const inGame = state === 'play' || state === 'duelover';
   if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn) return;          // our own write coming back
+  if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn + 1 && !duel.myShot && sn.fresh) {
+    duelRestore(sn); duelRebuilt(); return;
+  }
   if (inGame && fresh && sn.g === duel.game && sn.turn === duel.turn + 1 && !duel.myShot) {
     // the other phone's shot is over: snap to its result and pass the turn
     for (const c of flying) if (c.position.y < H + 200 && !c.game.boxed) poof(c.position, 6, c.game.r / 26);
@@ -212,6 +215,9 @@ function duelOnSnap(sn) {
     return;
   }
   duelRestore(sn);
+}
+function duelRebuilt() {
+  popups.push({ x: cam.x + viewW / 2, y: 260, text: 'Fort cleared! New fort', life: 110, big: true });
 }
 // build the level from scratch and lay the snapshot over it (new game, rejoin, or anything out of step)
 function duelRestore(sn) {
@@ -245,14 +251,17 @@ function duelEndShot() {
   duel.scores[s] += score;
   duel.left[s] = queue.slice();
   duel.turn++;
-  duel.over = coonsAlive() === 0 || (!duel.left[0].length && !duel.left[1].length);
+  // the game lasts until both players are out of cats, so each gets the same number of shots;
+  // a cleared fort is rebuilt fresh (a one-shot clear used to end the game before the friend's first turn)
+  duel.over = !duel.left[0].length && !duel.left[1].length;
+  const cleared = !duel.over && coonsAlive() === 0;
   const present = new Set(bodies().map(b => b.nid));
   const all = bodies().filter(b => b.nid !== undefined && b.game && !b.isStatic && !b.game.dead && b.nid < DUEL_CAT_NID);
   const sn = { g: duel.game, level: duel.level, turn: duel.turn, s0: duel.scores[0], s1: duel.scores[1], l0: duel.left[0].join(), l1: duel.left[1].join(),
-    first: duel.first, over: duel.over, b: all.map(duelEncode).join(';'), gone: duel.nids.filter(n => !present.has(n)).join() };
+    first: duel.first, over: duel.over, b: cleared ? '' : all.map(duelEncode).join(';'), gone: cleared ? '' : duel.nids.filter(n => !present.has(n)).join(), fresh: cleared };
   duel.snap = sn;
   duel.room.child('snap').set(sn);
-  duelStartTurn();
+  if (cleared) { duelRestore(sn); duelRebuilt(); } else duelStartTurn();
 }
 
 // ---- the watcher's side
@@ -457,9 +466,10 @@ function drawDuelLobby() {
       const step = d => () => { let i = duel.level; do { i = (i + d + LEVELS.length) % LEVELS.length; } while (!unlocked(i)); duel.level = i; duel.room.child('meta/level').set(i); };
       button('<', cx - 300, cy + 50, 72, 72, '#8e7cc3', step(-1));
       button('>', cx + 300, cy + 50, 72, 72, '#8e7cc3', step(1));
-      if (duel.oppHere) button('Start!', cx, cy + 165, 300, 90, '#4caf6a', () => duelStart(0));
-      else text('Waiting for your friend to join...', cx, cy + 165, 30, '#9a8a7a', { weight: 500 });
-    } else text('Waiting for your friend to start...', cx, cy + 165, 30, '#9a8a7a', { weight: 500 });
+    }
+    // either player can start (whoever presses shoots first), so the friend never waits on the host
+    if (duel.oppHere) button('Start!', cx, cy + 165, 300, 90, '#4caf6a', () => duelStart(duel.seat));
+    else text('Waiting for your friend to join...', cx, cy + 165, 30, '#9a8a7a', { weight: 500 });
     if (duel.meta && duel.meta.v && duel.meta.v !== GAME_VERSION) text('Your friend has a different version: both reload the game', cx, cy + 225, 22, '#c0392b');
   }
 }

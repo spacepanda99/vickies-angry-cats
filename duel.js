@@ -590,8 +590,8 @@ function duelHUD() {
 }
 
 // ---- emoji reactions, the way a live stream does them: every tap sends a stream of them floating up the screen on both phones
-const DUEL_EMO = ['😍', '😂', '😱', '🔥', '👏', '😾', '💩', '❤️', '🧡', '💛', '💚', '💙', '💜', '🤍'];
-const DUEL_EMO_HEART = i => i === 0 || i >= 7;
+const DUEL_EMO = ['❤️', '💚', '💜', '😍', '🔥', '😂', '😱', '👏', '😾', '💩'];   // hearts on the top row
+const DUEL_EMO_HEART = e => e === '😍' || e === '❤️' || e === '💚' || e === '💜';
 const duelEmoImgs = {};
 let duelFloods = [], duelEmoUI = { open: false, idle: 0, c: 0, seen: null, last: 0 };
 // each emoji drawn once into a little canvas, so a screen full of them stays cheap
@@ -618,7 +618,7 @@ function duelEmoTray() {
   const u = duelEmoUI;
   if (!u.open) return;
   if (++u.idle > 60 * 7) { u.open = false; return; }   // tucks itself away when it's not being used
-  const cols = 7, cell = 76, w = cols * cell + 24, x0 = UW - 24 - w, y0 = 104;
+  const cols = 5, cell = 76, w = cols * cell + 24, x0 = UW - 24 - w, y0 = 104;
   ctx.fillStyle = 'rgba(24,14,48,0.82)'; rr(x0, y0, w, cell * 2 + 24, 30); ctx.fill();
   ctx.lineWidth = 4; ctx.strokeStyle = '#ffd23f'; ctx.stroke();
   DUEL_EMO.forEach((e, i) => {
@@ -651,7 +651,7 @@ function duelFlood(i, mine) {
   for (let k = 0; k < 7; k++) {
     duelFloods.push({ e, i, x: side + (Math.random() - 0.5) * 240, y: H + 70 + Math.random() * 40, d: k * 4 + Math.random() * 5, t: 0,
       life: 140 + Math.random() * 70, s: 0.65 + Math.random() * 0.75, sw: 25 + Math.random() * 45, ph: Math.random() * 7,
-      vy: (i === 3 ? 7.5 : 5.5) + Math.random() * 2.5, dir: mine ? -1 : 1 });
+      vy: (e === '🔥' ? 7.5 : 5.5) + Math.random() * 2.5, dir: mine ? -1 : 1 });
   }
   if (duelFloods.length > 180) duelFloods.splice(0, duelFloods.length - 180);
   sfx.tone('sine', 900 + i * 40, 1500 + i * 40, 0.07, 0.05);   // a soft pop
@@ -665,15 +665,15 @@ function duelDrawFloods() {
     if (u >= 1) { duelFloods.splice(n, 1); continue; }
     f.y -= f.vy * (1 - u * 0.45);
     let x = f.x + Math.sin(f.t * 0.055 + f.ph) * f.sw + f.dir * f.t * 0.35, y = f.y, rot = Math.sin(f.t * 0.05 + f.ph) * 0.18, k = 1;
-    const i = f.i;
+    const e = f.e;
     if (f.mini) k = 1;
-    else if (DUEL_EMO_HEART(i)) k = 1 + 0.22 * Math.max(0, Math.sin(f.t * 0.22 + f.ph)) ** 6;          // hearts beat
-    if (i === 0 && !f.mini && f.t % 9 === 0) duelFloods.push({ e: '❤️', i: 7, mini: true, x, y: y - 20, d: 0, t: 0, life: 45, s: 0.28, sw: 10, ph: f.ph, vy: 2.5, dir: f.dir });   // heart eyes leave little hearts behind
-    if (i === 1) rot = Math.sin(f.t * 0.45) * 0.35;                                                      // shaking with laughter
-    if (i === 2 || i === 5) { x += (Math.random() - 0.5) * 7; y += (Math.random() - 0.5) * 5; }          // trembling
-    if (i === 3) { k = 1 + 0.1 * Math.sin(f.t * 0.9) + 0.06 * Math.sin(f.t * 1.7); rot *= 0.4; }          // flickering flames
-    if (i === 4) k = 1 + 0.25 * Math.abs(Math.sin(f.t * 0.35));                                          // clapping
-    if (i === 6) y -= Math.abs(Math.sin(f.t * 0.12)) * 28;                                               // bouncing
+    else if (DUEL_EMO_HEART(e)) k = 1 + 0.22 * Math.max(0, Math.sin(f.t * 0.22 + f.ph)) ** 6;          // hearts beat
+    if (e === '😍' && !f.mini && f.t % 9 === 0) duelFloods.push({ e: '❤️', i: 0, mini: true, x, y: y - 20, d: 0, t: 0, life: 45, s: 0.28, sw: 10, ph: f.ph, vy: 2.5, dir: f.dir });   // heart eyes leave little hearts behind
+    if (e === '😂') rot = Math.sin(f.t * 0.45) * 0.35;                                                      // shaking with laughter
+    if (e === '😱' || e === '😾') { x += (Math.random() - 0.5) * 7; y += (Math.random() - 0.5) * 5; }          // trembling
+    if (e === '🔥') { k = 1 + 0.1 * Math.sin(f.t * 0.9) + 0.06 * Math.sin(f.t * 1.7); rot *= 0.4; }          // flickering flames
+    if (e === '👏') k = 1 + 0.25 * Math.abs(Math.sin(f.t * 0.35));                                          // clapping
+    if (e === '💩') y -= Math.abs(Math.sin(f.t * 0.12)) * 28;                                               // bouncing
     const pop = f.mini ? 1 : f.t < 14 ? duelBack(f.t / 14) : 1;
     const size = 110 * f.s * pop * k;
     ctx.globalAlpha = u > 0.62 ? (1 - u) / 0.38 : 1;

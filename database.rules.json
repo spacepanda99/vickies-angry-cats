@@ -1,0 +1,23 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "vac": {
+      "rooms": {
+        "$code": {
+          ".validate": "$code.matches(/^[0-9]{4}$/)",
+          ".read": true,
+          ".write": true,
+          "meta": { ".validate": "newData.hasChildren(['host'])" },
+          "players": { "$pid": { ".validate": "newData.hasChildren(['seat']) && $pid.length <= 20" } },
+          "snap": { ".validate": "newData.hasChildren(['g', 'turn']) && newData.child('b').val().length < 60000" },
+          "shot": { ".validate": true },
+          "aim": { ".validate": true },
+          "live": { ".validate": true },
+          "power": { ".validate": true },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

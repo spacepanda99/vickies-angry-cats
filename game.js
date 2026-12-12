@@ -1,5 +1,5 @@
 'use strict';
-// Vickie's Angry Cats — raccoon burglars stole the toys and treats. Fling the cats and get them back.
+// Vickie's Angry Cats â€” raccoon burglars stole the toys and treats. Fling the cats and get them back.
 // Everything is drawn in code on one canvas. Physics is Matter.js 0.19 (velocities are per 60Hz step).
 // The world is wider than the screen: a camera scrolls between the slingshot and the fort, like Angry Birds.
 
@@ -17,7 +17,7 @@ const POWER = 0.18;                        // launch speed per unit of pull
 const STEP = 1000 / 60;
 const GRAV_STEP = 0.001 * STEP * STEP;     // Matter's per-step gravity at gravity.y = 1
 const MAX_SPEED = 26;                      // keeps fast cats from passing through thin blocks
-const GAME_VERSION = 104;                   // bump with each release (matches the sw.js cache name)
+const GAME_VERSION = 105;                   // bump with each release (matches the sw.js cache name)
 const FONT = "Fredoka, 'Trebuchet MS', 'Segoe UI', sans-serif";
 
 const canvas = document.getElementById('game');
@@ -552,7 +552,7 @@ const music = {
   update() {
     if (!sfx.ac) return;
     this.ensure();
-    const want = state === 'intro' ? 'cutIntro' : state === 'outro' ? 'cutOutro' : state === 'menu' || state === 'levels' ? 'menu' : levelTrack();
+    const want = state === 'intro' ? 'cutIntro' : state === 'outro' ? 'cutOutro' : state === 'menu' || state === 'levels' || state === 'duel' ? 'menu' : levelTrack();
     this.load(want);
     if (this.buffers[want]) this.load(want === 'menu' ? levelTrack() : 'menu');
     // have the cut scene music ready before it's needed: the break-in from the title screen, the finale during level 16
@@ -608,7 +608,7 @@ let upBanner = null;
 // The cats "plotting" before a level: each in turn hops, mews and pops a little speech bubble.
 // who = place in line (0 = on the slingshot), t = frames until it happens, life = frames left on screen.
 let chatter = [];
-const CHATTER_LIFE = 36, CHATTER_SYMBOLS = ['!', '♥', '?!', '♪', '>:3'];
+const CHATTER_LIFE = 36, CHATTER_SYMBOLS = ['!', 'â™¥', '?!', 'â™ª', '>:3'];
 function scheduleChatter(lineup, start) {
   chatter = [];
   lineup.forEach((type, who) => chatter.push({ type, who, t: start + who * 16, life: CHATTER_LIFE, sym: CHATTER_SYMBOLS[(who * 2 + levelIdx) % CHATTER_SYMBOLS.length] }));
@@ -616,7 +616,7 @@ function scheduleChatter(lineup, start) {
 }
 function chatterAt(who) { return chatter.find(c => c.who === who && c.t <= 0 && c.life > 0); }
 // the face that goes with each chatter bubble
-const CHATTER_MOOD = { '♥': { mood: 'happy' }, '♪': { mood: 'happy' }, '!': { mood: 'fierce', k: 0.6 }, '>:3': { mood: 'fierce', k: 0.9 }, '?!': { mood: 'scared' } };
+const CHATTER_MOOD = { 'â™¥': { mood: 'happy' }, 'â™ª': { mood: 'happy' }, '!': { mood: 'fierce', k: 0.6 }, '>:3': { mood: 'fierce', k: 0.9 }, '?!': { mood: 'scared' } };
 function chatterMood(who) { const c = chatterAt(who); return c ? CHATTER_MOOD[c.sym] || {} : {}; }
 // a cat in play: scared just after the cucumber, yowling while she flies, dizzy once a hard crash stops her
 function flightMood(b) {
@@ -632,7 +632,7 @@ function chatterBubble(who, x, y) {
   ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y); ctx.scale(s, s);
   ctx.fillStyle = '#ffffff'; rr(-30, -26, 60, 44, 18); ctx.fill();
   ctx.beginPath(); ctx.moveTo(-8, 16); ctx.lineTo(-2, 30); ctx.lineTo(8, 16); ctx.closePath(); ctx.fill();
-  text(c.sym, 0, -4, 28, c.sym === '♥' ? '#e8578f' : '#3a2160');
+  text(c.sym, 0, -4, 28, c.sym === 'â™¥' ? '#e8578f' : '#3a2160');
   ctx.restore();
 }
 let menuChorus = -999;               // when the three-cat meow chorus Easter egg last played
@@ -655,7 +655,8 @@ let stoned = null, smoke = 0, smokePuffs = [], bongShake = 0;
 let flag = { phi: 0, v: 0, grab: null, cheered: false };   // the Ukrainian flag outside the left window (phi: how far its pole is bent)   // after a bong hit: { base: score at launch } doubles the next shot; smoke 0..1 fills the room
 
 let knocksThisFrame = 0;
-let snapStrain = 0;               // frames CeCe has been held past the snap limit
+let duel = null;                  // the online duel (duel.js); null in the normal game
+let snapStrain = 0;              // frames CeCe has been held past the snap limit
 const SNAP_DELAY = 20;              // a third of a second of shaking and creaking before it breaks
 const BANNER_IN = 12, BANNER_HOLD = 52, BANNER_OUT = 12, BANNER_LEN = BANNER_IN + BANNER_HOLD + BANNER_OUT;
 
@@ -802,6 +803,7 @@ function loadLevel(i) {
   upBanner = { type: current, t: -((tip ? 200 : 70) + (queue.length + 1) * 16 + 16) };   // then whose turn it is
   cam.x = clampCamX(fortCenter - viewW / 2); cam.y = CAM_TOP;
   state = 'play';
+  if (duel) duelLevelLoaded();
 }
 
 // ---------------------------------------------------------------- damage
@@ -844,7 +846,12 @@ function hurt(t, o, rel) {
   g.hp -= d;
   if (g.hp <= 0) kill(t);
 }
-function kill(b) { if (b.game.dead) return; b.game.dead = true; toRemove.push(b); }
+function kill(b) {
+  if (b.game.dead) return;
+  if (duel && state === 'play' && !duel.myShot && !duel.applying) return;   // in a duel, the shooter's phone decides what breaks
+  b.game.dead = true; toRemove.push(b);
+  if (duel) duelKilled(b);
+}
 
 function onCollide(ev) {
   for (const p of ev.pairs) {
@@ -918,7 +925,9 @@ function launchVel(type, p) {
 }
 
 function launch() {
+  if (duel) duelShoot(current, pull, bandSnapped);
   const body = makeCat(current, SLING.x + pull.x, SLING.y + pull.y);
+  if (duel) body.nid = duelCatNid(0);
   const snapped = bandSnapped;
   if (snapped) {
     // the band couldn't take her weight: she just plops forward a little and rolls from there
@@ -939,12 +948,14 @@ function launch() {
 function usePower() {
   if (phase !== 'flying' || powerUsed || !flying.length) return;
   const c = flying[0], g = c.game;
-  if (g.done || g.dead || flyTimer < 6) return;
+  if (g.done || g.dead || (flyTimer < 6 && !(duel && duel.applying))) return;
+  if (duel) { if (!duel.myShot && !duel.applying) return; duelPower(c); }
   const t = CATS[g.type];
   powerUsed = true;   // one power per shot
   if (t.power === 'split') {
     for (const ang of [-0.24, 0.24]) {
       const nb = makeCat('baby', c.position.x, c.position.y);
+      if (duel) nb.nid = duelCatNid(ang < 0 ? 1 : 2);
       nb.game.clone = true;
       Body.setVelocity(nb, Vector.rotate(c.velocity, ang));
       Composite.add(engine.world, nb); flying.push(nb);
@@ -1399,7 +1410,7 @@ function petCat(i, spot) {
     if (hairCount >= 6) { hairballTime(spot); return; }
   }
   if (chatter.some(c => c.who === i + 1)) return;
-  chatter.push({ type: spot.type, who: i + 1, t: 1, life: CHATTER_LIFE, sym: '♥' });
+  chatter.push({ type: spot.type, who: i + 1, t: 1, life: CHATTER_LIFE, sym: 'â™¥' });
   for (let k = 0; k < 4; k++) particles.push({ type: 'heart', x: spot.x + rand(-15, 15), y: spot.y - spot.r, vx: rand(-1, 1), vy: rand(-2.5, -1.2), s: rand(7, 11), life: 50, max: 50 });
 }
 
@@ -1438,7 +1449,8 @@ function step() {
 
   if (state === 'intro') { updateIntro(); return; }
   if (state === 'outro') { updateOutro(); return; }
-  if (!engine || state === 'menu' || state === 'levels') return;
+  if (duel) duelTick();
+  if (!engine || state === 'menu' || state === 'levels' || state === 'duel') return;
   // balloons: hover their platform near its height; once any balloon pops the rest can't hold it up
   for (const f of floats) {
     if (f.plank.game.dead) {
@@ -1552,6 +1564,7 @@ function step() {
 }
 
 function updatePhase() {
+  if (duel) { duelPhase(); return; }
   if (winTimer < 0 && settle === 0 && coonsAlive() === 0) winTimer = 80;
   if (winTimer > 0) { if (--winTimer === 0) finishWin(); return; }
 
@@ -1662,6 +1675,14 @@ canvas.addEventListener('pointerdown', e => {
   if (state !== 'play') return;
   const p = toWorld(e);
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  if (duel) {
+    // a duel: aim on your own turn, tap for the power while your cat flies, otherwise just look around
+    if (duel.myShot && phase === 'aim' && current && Math.hypot(p.x - SLING.x - pull.x, p.y - SLING.y - pull.y) < 110) {
+      introTimer = 0; dragging = true; if (upBanner && upBanner.t < 0) upBanner.t = 0; updatePull(p); return;
+    }
+    if (duel.myShot && phase === 'flying') { usePower(); return; }
+    introTimer = 0; panning = { sx: e.clientX, cx: cam.x }; return;
+  }
   if (phase === 'aim' && current && introTimer === 0 && Math.hypot(p.x - SLING.x - pull.x, p.y - SLING.y - pull.y) < 110) {
     dragging = true;
     if (upBanner && upBanner.t < 0) upBanner.t = 0;   // never shoot before it says who is up
@@ -1726,6 +1747,8 @@ canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (codePad && state === 'levels') { if (/^[0-9]$/.test(e.key)) codeKey(e.key); else if (e.key === 'Backspace') codePad.entry = codePad.entry.slice(0, -1); else if (e.key === 'Escape') codePad = null; return; }
+  if (state === 'duel' && duelUI.screen === 'join') { if (/^[0-9]$/.test(e.key)) duelKey(e.key); else if (e.key === 'Backspace') duelKey('â†'); return; }
+  if (duel) return;
   if (e.key === 'r' && (state === 'play' || state === 'won' || state === 'lost')) loadLevel(levelIdx);
   if (e.key === ' ' && state === 'play') usePower();
 });
@@ -2464,7 +2487,7 @@ function drawBlock(b) {
     ctx.fillStyle = m.fill; rr(-w / 2, -h / 2, w - 5, h, 4); ctx.fill();
     ctx.strokeStyle = m.edge; ctx.lineWidth = 2; ctx.stroke();
     ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(w / 2 - 5, 0, 7, -1.3, 1.3); ctx.stroke();
-    text('♥', -2.5, 1, 14, '#e8578f');
+    text('â™¥', -2.5, 1, 14, '#e8578f');
     ctx.restore();
     return;
   }
@@ -3221,6 +3244,7 @@ function drawWorld() {
 // ---------------------------------------------------------------- HUD + screens (UI space: 900 tall, UW wide)
 
 function drawHUD() {
+  if (duel) { duelHUD(); drawUpBanner(); return; }
   text('Score ' + score.toLocaleString(), 36, 46, 40, '#fff', { align: 'left', stroke: '#2a1a4a', strokeW: 8 });
   text(`Level ${levelIdx + 1}: ${LEVELS[levelIdx].name}`, 36, 92, 24, '#e7dcff', { align: 'left', stroke: '#2a1a4a', strokeW: 6, weight: 500 });
   if (state === 'play') {
@@ -3518,7 +3542,7 @@ function drawMenu() {
     // the chorus: music notes rising over the cats, and a little banner
     const k = (frame - menuChorus) / 130;
     ctx.globalAlpha = Math.min(1, (1 - k) * 3);
-    for (let i = 0; i < 9; i++) { const nk = (k * 1.4 + i / 9) % 1; text(i % 2 ? '♪' : '♫', 470 + (i * 83) % 660, 520 - nk * 260, 40 + (i % 3) * 8, ['#ffe14d', '#ff8fc8', '#8fd8ff'][i % 3], { stroke: '#3a2160', strokeW: 6 }); }
+    for (let i = 0; i < 9; i++) { const nk = (k * 1.4 + i / 9) % 1; text(i % 2 ? 'â™ª' : 'â™«', 470 + (i * 83) % 660, 520 - nk * 260, 40 + (i % 3) * 8, ['#ffe14d', '#ff8fc8', '#8fd8ff'][i % 3], { stroke: '#3a2160', strokeW: 6 }); }
     text('Meow-sic!', 800, 380 - Math.sin(Math.min(1, k * 4) * Math.PI / 2) * 30, 64, '#ffe14d', { stroke: '#3a2160', strokeW: 10, font: "'Luckiest Guy', " + FONT, weight: 400 });
     ctx.globalAlpha = 1;
   }
@@ -3528,6 +3552,7 @@ function drawMenu() {
   nameText('cece', 800, 836, 70);
   nameText('cleo', 1052, 808, 72);
   button('PLAY', side * 0.5 + 1385, 760, 340, 120, '#4caf6a', () => startIntro());
+  button('Play a friend', side * 0.5 + 1385, 630, 300, 80, '#8e7cc3', () => openDuel());
   text('v' + GAME_VERSION, -uiShift + 30, 872, 48, '#ffffff', { align: 'left', stroke: 'rgba(0,0,0,0.55)', strokeW: 8, weight: 700 });
   if (!bigFullscreenButton(UW - uiShift - 200, 62, 330, 88)) exitFullscreenButton(UW - uiShift - 110, 62);
   iconButton('music', UW - uiShift - (!canFullscreen ? 60 : isFullscreen() ? 245 : 420), 60, () => music.toggle());
@@ -3558,12 +3583,12 @@ function drawCodePad() {
     ctx.lineWidth = 3; ctx.strokeStyle = codePad.shake > 0 ? '#e8578f' : '#e8b06a'; ctx.stroke();
     if (codePad.entry[k]) text(codePad.entry[k], bx, cy - 152, 38, '#5b3a1e');
   }
-  ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '←'].forEach((d, k) => {
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'â†'].forEach((d, k) => {
     const bx = cx + (k % 3 - 1) * 112, by = cy - 50 + Math.floor(k / 3) * 86;
-    button(d, bx, by, 96, 72, d === 'C' ? '#c98a8a' : d === '←' ? '#8e7cc3' : '#f2994a', () => {
+    button(d, bx, by, 96, 72, d === 'C' ? '#c98a8a' : d === 'â†' ? '#8e7cc3' : '#f2994a', () => {
       if (!codePad) return;
       if (d === 'C') codePad.entry = '';
-      else if (d === '←') codePad.entry = codePad.entry.slice(0, -1);
+      else if (d === 'â†') codePad.entry = codePad.entry.slice(0, -1);
       else codeKey(d);
     });
   });
@@ -3853,12 +3878,12 @@ function render() {
     else { nightWindows(); drawNightLights(); drawOutroScene(); drawNight(); }
     setUI();
     centred(state === 'intro' ? drawIntroUI : drawOutroUI);
-  } else if (state === 'menu' || state === 'levels') {
+  } else if (state === 'menu' || state === 'levels' || state === 'duel') {
     // the room as it looks at the start of a level, behind the menu
     ctx.setTransform(worldScale, 0, 0, worldScale, 0, -CAM_TOP * worldScale);
     drawBackdrop(0);
     setUI();
-    centred(state === 'menu' ? drawMenu : drawLevels);
+    centred(state === 'menu' ? drawMenu : state === 'duel' ? drawDuelLobby : drawLevels);
   } else {
     ctx.setTransform(worldScale, 0, 0, worldScale, -cam.x * worldScale, -cam.y * worldScale);
     drawBackdrop(cam.x);
@@ -3871,6 +3896,7 @@ function render() {
     drawHUD();
     if (state === 'won') centred(drawWon);
     else if (state === 'lost') centred(drawLost);
+    else if (state === 'duelover' && duel) centred(drawDuelOver);
   }
   if (closeHint > 0) {
     closeHint--;
